@@ -1,0 +1,61 @@
+# ARCHIVAL FRAGMENT — DO NOT EXECUTE.
+# Historical proposal; clipped source and superseded policy. Not authorized for use.
+
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd applied-computing-playbook
+mkdir -p sops
+
+# 1. Verify all 13 Master SOPs, Unified Release Gate, and README exist and are non-empty
+REQUIRED_FILES=(
+  "sops/SOP-ENG-001-master-ai-sdlc.md"
+  "sops/SOP-SEC-002-software-ai-security.md"
+  "sops/SOP-QA-003-testing-verification-evals.md"
+  "sops/SOP-DEL-004-hybrid-project-delivery.md"
+  "sops/SOP-OPS-005-automation-saas-ecommerce.md"
+  "sops/SOP-ERP-006-erp-crm-modernization.md"
+  "sops/SOP-CX-007-ai-customer-support-omnichannel.md"
+  "sops/SOP-GOV-008-privacy-antipiracy-copyright.md"
+  "sops/SOP-SAF-009-genai-dangers-deepfakes.md"
+  "sops/SOP-REG-010-genai-regulation-synthetic-data.md"
+  "sops/SOP-CON-011-safe-personal-ai-guide.md"
+  "sops/SOP-BIZ-012-enterprise-ai-adoption.md"
+  "sops/SOP-SMB-013-smb-ai-integration-automation.md"
+  "sops/MASTER-RELEASE-GATE.md"
+  "README.md"
+)
+
+for f in "${REQUIRED_FILES[@]}"; do
+  if [[ ! -s "$f" ]]; then
+     echo "[ERROR] Missing or empty required file: $f"
+     exit 1
+  fi
+done
+
+# 2. Verify executable eval-harness tests pass before tagging v3.0.0
+echo ">>> Running eval-harness Vitest verification..."
+(cd eval-harness && [[ -d node_modules ]] || npm install --no-audit --no-fund; npm test && npm run build)
+
+# 3. Commit Track B in 3 clean logical slices
+git add \
+  sops/SOP-GOV-008-privacy-antipiracy-copyright.md \
+  sops/SOP-SAF-009-genai-dangers-deepfakes.md \
+  sops/SOP-REG-010-genai-regulation-synthetic-data.md
+git commit -m "docs(governance): add AI privacy/copyright, deepfake defense, and synthetic data regulation SOPs (008
+
+git add \
+  sops/SOP-CON-011-safe-personal-ai-guide.md \
+  sops/SOP-BIZ-012-enterprise-ai-adoption.md \
+  sops/SOP-SMB-013-smb-ai-integration-automation.md
+git commit -m "docs(adoption): add personal AI safety, enterprise Shadow AI, and lean SMB automation SOPs (011-013)"
+
+git add sops/MASTER-RELEASE-GATE.md README.md
+git commit -m "docs(release): expand Master Release Gate and README hub to full 13-SOP v3.0.0 operating system"
+
+# 4. Tag v3.0.0
+git tag -a v3.0.0 -m "Release v3.0.0: 13-Part Applied Computing, AI Governance, Safety & Adoption Operating System"
+
+echo ""
+echo "✓ applied-computing-playbook v3.0.0 packaged and tagged cleanly (13/13 SOPs verified)."
+echo " Run: git push origin main --tags"

@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+target/
+dist/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+pnpm-lock.yaml
+*.log
+*.pem
+*.key
+*.db
+*.sqlite

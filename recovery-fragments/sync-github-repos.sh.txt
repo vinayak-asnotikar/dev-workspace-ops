@@ -1,0 +1,226 @@
+# ARCHIVAL FRAGMENT — DO NOT EXECUTE.
+# Historical proposal; clipped source and superseded policy. Not authorized for use.
+
+#!/usr/bin/env bash
+# Purpose: Safe Git Bash batch uploader using gh CLI — enforces .gitignore, blocks secrets/.env,
+#          pushes allowlisted repos as PUBLIC, and defaults all other folders to PRIVATE.
+# Usage:
+#   bash sync-github-repos.sh            # Dry-run preview (makes no GitHub changes)
+#   bash sync-github-repos.sh --apply    # Live run (creates/pushes repos to GitHub)
+
+set -euo pipefail
+
+# ==============================================================================
+# 1. CONFIGURATION — Edit these lists to match your folders
+# ==============================================================================
+WORKSPACE_DIR="${WORKSPACE_DIR:-.}"
+
+# ONLY folders listed here will be created as PUBLIC. Everything else = PRIVATE.
+PUBLIC_ALLOWLIST=(
+  "applied-computing-playbook"
+)
+
+# Folders to ignore completely
+SKIP_FOLDERS=(
+  ".git"
+  "node_modules"
+  "dist"
+  "build"
+  "tmp"
+  ".vscode"
+)
+
+# Secret patterns that will HARD-BLOCK a repo from being pushed
+SECRET_REGEX='(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(proj-|live-)?[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|
+
+# ==============================================================================
+# 2. PRE-FLIGHT CHECKS
+# ==============================================================================
+APPLY_MODE=false
+if [[ "${1:-}" == "--apply" ]]; then
+  APPLY_MODE=true
+fi
+
+command -v git >/dev/null 2>&1 || { echo "[ERROR] git is not installed."; exit 1; }
+
+
+
+
+
+command -v gh       >/dev/null 2>&1 || { echo "[ERROR] gh CLI is not installed. Run: winget install --id GitHub.cli"; exi
+
+if ! gh auth status >/dev/null 2>&1; then
+  echo "[ERROR] Not logged into GitHub CLI. Run: gh auth login"
+  exit 1
+fi
+
+GH_USER="$(gh api user -q .login)"
+echo "=================================================================="
+echo " GitHub User : $GH_USER"
+echo " Workspace   : $(cd "$WORKSPACE_DIR" && pwd)"
+echo " Mode        : $([[ "$APPLY_MODE" == true ]] && echo "LIVE (--apply)" || echo "DRY-RUN (preview only)")"
+echo "=================================================================="
+echo ""
+
+# ==============================================================================
+# 3. HELPER FUNCTIONS
+# ==============================================================================
+is_in_list() {
+  local needle="$1"; shift
+  for item in "$@"; do
+    [[ "$item" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+ensure_gitignore() {
+  local gi=".gitignore"
+  local required_rules=(
+    ".env"
+    ".env.*"
+    "!.env.example"
+    "node_modules/"
+    "dist/"
+    "*.sqlite"
+    "*.db"
+    "*.pem"
+    "*.key"
+  )
+
+    [[ -f "$gi" ]] || touch "$gi"
+    for rule in "${required_rules[@]}"; do
+      if ! grep -Fxq "$rule" "$gi" 2>/dev/null; then
+         echo "$rule" >> "$gi"
+      fi
+    done
+}
+
+# ==============================================================================
+# 4. SCAN & PROCESS REPOSITORIES
+# ==============================================================================
+SUMMARY_LINES=()
+
+for dir in "$WORKSPACE_DIR"/*/; do
+  [[ -d "$dir" ]] || continue
+  REPO_NAME="$(basename "$dir")"
+
+    if is_in_list "$REPO_NAME" "${SKIP_FOLDERS[@]}"; then
+       continue
+    fi
+
+    VISIBILITY="private"
+    if is_in_list "$REPO_NAME" "${PUBLIC_ALLOWLIST[@]}"; then
+       VISIBILITY="public"
+    fi
+
+    echo ">>> [$VISIBILITY] Scanning: $REPO_NAME"
+
+    (
+        cd "$dir"
+
+        # Initialize git if needed
+        if [[ ! -d ".git" ]]; then
+           if [[ "$APPLY_MODE" == true ]]; then
+              git init -b main >/dev/null
+           else
+              echo "    [DRY-RUN] Would run: git init -b main"
+           fi
+        fi
+
+
+
+
+
+
+
+     # Enforce safe .gitignore rules
+     if [[ "$APPLY_MODE" == true ]]; then
+        ensure_gitignore
+     fi
+
+     # Safety Gate 1: Block tracked or untracked-non-ignored .env / key files
+     # (Only runs full git check if .git exists; otherwise checks filesystem directly)
+     BLOCKED=false
+     if [[ -d ".git" ]]; then
+        DANGEROUS_FILES="$(git status --porcelain --untracked-files=all | awk '{print $2}' | grep -E '(^|/)\.env($|\.[
+        TRACKED_DANGEROUS="$(git ls-files | grep -E '(^|/)\.env($|\.[^e])|\.(pem|key)$|id_rsa$' || true)"
+        if [[ -n "$DANGEROUS_FILES" || -n "$TRACKED_DANGEROUS" ]]; then
+           echo "    [BLOCKED] Sensitive file detected (.env / .pem / .key):"
+           echo "$DANGEROUS_FILES $TRACKED_DANGEROUS" | tr ' ' '\n' | sed '/^$/d;s/^/             - /'
+           BLOCKED=true
+        fi
+     fi
+
+     # Safety Gate 2: Scan non-ignored text files for hardcoded API keys/tokens
+     if [[ "$BLOCKED" == false && -d ".git" ]]; then
+        SECRET_HITS="$(git grep -I -E "$SECRET_REGEX" 2>/dev/null | head -n 5 || true)"
+        if [[ -n "$SECRET_HITS" ]]; then
+           echo "    [BLOCKED] Potential hardcoded secret matched in tracked files:"
+           echo "$SECRET_HITS" | sed 's/^/              /'
+           BLOCKED=true
+        fi
+     fi
+
+     if [[ "$BLOCKED" == true ]]; then
+        exit 42
+     fi
+
+     if [[ "$APPLY_MODE" == false ]]; then
+        echo "   [DRY-RUN] Clean. Would push to github.com/$GH_USER/$REPO_NAME ($VISIBILITY)"
+        exit 0
+     fi
+
+     # Stage & commit any pending changes
+     git add -A
+     if ! git diff --cached --quiet; then
+        git commit -m "chore: sync repository via safe automation script" >/dev/null
+     fi
+
+     # Create repo on GitHub if missing, otherwise push updates + tags
+     if gh repo view "$GH_USER/$REPO_NAME" >/dev/null 2>&1; then
+        if ! git remote get-url origin >/dev/null 2>&1; then
+           git remote add origin "https://github.com/$GH_USER/$REPO_NAME.git"
+        fi
+        git push -u origin HEAD
+        git push origin --tags || true
+        echo "     [OK] Updated existing repo: https://github.com/$GH_USER/$REPO_NAME ($VISIBILITY)"
+     else
+        gh repo create "$REPO_NAME" --"$VISIBILITY" --source=. --remote=origin --push
+        git push origin --tags || true
+        echo "     [OK] Created & pushed: https://github.com/$GH_USER/$REPO_NAME ($VISIBILITY)"
+     fi
+   ) && STATUS="OK" || {
+     EXIT_CODE=$?
+     if [[ "$EXIT_CODE" -eq 42 ]]; then
+        STATUS="BLOCKED (SECRETS/.ENV)"
+     else
+        STATUS="FAILED (CODE $EXIT_CODE)"
+     fi
+   }
+
+  SUMMARY_LINES+=("$(printf "%-34s | %-7s | %s" "$REPO_NAME" "$VISIBILITY" "$STATUS")")
+  echo ""
+done
+
+# ==============================================================================
+# 5. FINAL REPORT
+# ==============================================================================
+echo "=================================================================="
+echo " SUMMARY"
+echo "=================================================================="
+printf "%-34s | %-7s | %s\n" "REPOSITORY" "VIS" "STATUS"
+echo "------------------------------------------------------------------"
+for line in "${SUMMARY_LINES[@]}"; do
+
+
+
+
+
+
+  echo "$line"
+done
+echo "=================================================================="
+if [[ "$APPLY_MODE" == false ]]; then
+  echo "Dry-run complete. Re-run with '--apply' to create and push repos:"
+  echo " bash sync-github-repos.sh --apply"
+fi
